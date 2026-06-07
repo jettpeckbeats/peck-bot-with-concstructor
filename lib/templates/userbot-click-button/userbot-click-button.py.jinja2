@@ -1,0 +1,317 @@
+{#
+  Шаблон обработчика узла userbot_click_button
+
+  @fileoverview Генерирует Python код для нажатия inline-кнопки через Telethon userbot.
+  Поддерживает поиск по тексту, callback_data или индексу.
+  Сохраняет alert, текст, кнопки, медиа в переменные.
+
+  @param {string} nodeId - ID узла
+  @param {string} userbotEntity - Entity чата
+  @param {string} messageId - ID сообщения
+  @param {string} clickMode - Способ поиска: 'text', 'data', 'index'
+  @param {string} clickValue - Значение для поиска
+  @param {string} saveAlertTo - Переменная для alert
+  @param {string} saveResultTo - Переменная для текста
+  @param {string} saveButtonsTo - Переменная для кнопок
+  @param {string} saveHasMediaTo - Переменная для флага медиа
+  @param {string} saveMediaTo - Переменная для медиа-объекта
+  @param {string} autoTransitionTo - ID узла для автоперехода
+  @param {number|null} projectId - ID проекта (для get_content)
+#}
+
+@dp.callback_query(lambda c: c.data == "{{ nodeId }}")
+async def handle_callback_{{ nodeId|replace('-', '_') }}(callback_query: types.CallbackQuery, state: FSMContext = None):
+    """Обработчик узла {{ nodeId }} — нажатие кнопки через userbot"""
+    user_id = callback_query.from_user.id
+    logging.info(f"🟣 Userbot click_button: узел {{ nodeId }} для пользователя {user_id}")
+
+    # Отвечаем на callback
+    try:
+        await callback_query.answer()
+    except Exception:
+        pass
+
+    if user_id not in user_data:
+        user_data[user_id] = {}
+
+    # Подстановка переменных
+    all_user_vars = await init_all_user_vars(user_id)
+    if state is not None:
+        try:
+            _fsm_d = await state.get_data()
+            if _fsm_d:
+                all_user_vars.update(_fsm_d)
+        except Exception:
+            pass
+
+    # Резолвим entity
+{%- if projectId %}
+    _entity_raw = get_content("{{ nodeId }}.entity", {{ userbotEntity|format_python_text }})
+{%- else %}
+    _entity_raw = {{ userbotEntity|format_python_text }}
+{%- endif %}
+    _entity = replace_variables_in_text(_entity_raw, all_user_vars, {})
+
+    # Резолвим message ID
+{%- if projectId %}
+    _msg_id_raw = get_content("{{ nodeId }}.msg_id", {{ messageId|format_python_text }})
+{%- else %}
+    _msg_id_raw = {{ messageId|format_python_text }}
+{%- endif %}
+    _msg_id_str = replace_variables_in_text(_msg_id_raw, all_user_vars, {})
+
+    # Резолвим значение для поиска кнопки
+{%- if projectId %}
+    _click_val_raw = get_content("{{ nodeId }}.click_val", {{ clickValue|format_python_text }})
+{%- else %}
+    _click_val_raw = {{ clickValue|format_python_text }}
+{%- endif %}
+    _click_val = replace_variables_in_text(_click_val_raw, all_user_vars, {})
+
+{%- if messageIdSource != 'last' %}
+    if not _entity or not _msg_id_str:
+        logging.error(f"❌ Узел {{ nodeId }}: entity или message_id пустой")
+        return
+{%- else %}
+    if not _entity:
+        logging.error(f"❌ Узел {{ nodeId }}: entity пустой")
+        return
+{%- endif %}
+
+    try:
+        _target = int(_entity) if _entity.lstrip('-').isdigit() else _entity
+{%- if messageIdSource == 'last' %}
+        # Режим: последнее сообщение в чате
+        _msgs = await userbot_client.get_messages(_target, limit=1)
+        _msg = _msgs[0] if _msgs else None
+        if not _msg:
+            logging.error(f"❌ Узел {{ nodeId }}: нет сообщений в {_entity}")
+            raise Exception(f"Нет сообщений в {_entity}")
+        _msg_id = _msg.id
+{%- else %}
+        _msg_id = int(_msg_id_str)
+
+        # Получаем сообщение с кнопками
+        _msg = await userbot_client.get_messages(_target, ids=_msg_id)
+        if not _msg:
+            logging.error(f"❌ Узел {{ nodeId }}: сообщение {_msg_id} не найдено в {_entity}")
+            raise Exception(f"Сообщение {_msg_id} не найдено в {_entity}")
+{%- endif %}
+
+        # Нажимаем кнопку (fire-and-forget — не ждём answerCallbackQuery)
+        from telethon.tl.functions.messages import GetBotCallbackAnswerRequest
+
+        _click_btn = None
+{%- if clickMode == 'text' %}
+        # Поиск кнопки по тексту
+        if _msg.reply_markup:
+            for _row in _msg.reply_markup.rows:
+                for _btn in _row.buttons:
+                    if hasattr(_btn, 'text') and _click_val in _btn.text:
+                        _click_btn = _btn
+                        break
+                if _click_btn:
+                    break
+{%- elif clickMode == 'data' %}
+        # Поиск кнопки по callback_data
+        if _msg.reply_markup:
+            for _row in _msg.reply_markup.rows:
+                for _btn in _row.buttons:
+                    if hasattr(_btn, 'data') and _btn.data and _click_val.encode('utf-8') in _btn.data:
+                        _click_btn = _btn
+                        break
+                if _click_btn:
+                    break
+{%- elif clickMode == 'index' %}
+        # Поиск кнопки по индексу
+        _idx_parts = [int(x.strip()) for x in _click_val.split(',') if x.strip().isdigit()]
+        if _msg.reply_markup:
+            _all_btns = [btn for row in _msg.reply_markup.rows for btn in row.buttons]
+            if len(_idx_parts) >= 2:
+                # row, col
+                _r, _c = _idx_parts[0], _idx_parts[1]
+                if _r < len(_msg.reply_markup.rows) and _c < len(_msg.reply_markup.rows[_r].buttons):
+                    _click_btn = _msg.reply_markup.rows[_r].buttons[_c]
+            elif len(_idx_parts) == 1 and _idx_parts[0] < len(_all_btns):
+                _click_btn = _all_btns[_idx_parts[0]]
+{%- else %}
+        # Поиск по тексту (default)
+        if _msg.reply_markup:
+            for _row in _msg.reply_markup.rows:
+                for _btn in _row.buttons:
+                    if hasattr(_btn, 'text') and _click_val in _btn.text:
+                        _click_btn = _btn
+                        break
+                if _click_btn:
+                    break
+{%- endif %}
+
+{%- if saveAlertTo %}
+        # Переменная для alert (при fire-and-forget alert недоступен)
+        user_data[user_id]["{{ saveAlertTo }}"] = ''
+        await set_user_var(user_id, "{{ saveAlertTo }}", '')
+{%- endif %}
+
+{%- if responseStrategy == 'new_message' %}
+        # Регистрируем event handler ДО нажатия кнопки (чтобы не пропустить быстрый ответ)
+        _updated = None
+        _new_msg_future = asyncio.get_event_loop().create_future()
+
+        @userbot_client.on(events.NewMessage(chats=_target))
+        async def _on_new_msg_{{ nodeId | replace('-', '_') }}(event):
+            if event.message.id > _msg_id and not _new_msg_future.done():
+                _new_msg_future.set_result(event.message)
+{%- else %}
+        # Регистрируем event handler ДО нажатия кнопки (чтобы не пропустить быстрый ответ)
+        _updated = None
+        _edit_future = asyncio.get_event_loop().create_future()
+
+        @userbot_client.on(events.MessageEdited(chats=_target))
+        async def _on_edit_{{ nodeId | replace('-', '_') }}(event):
+            if event.message.id == _msg_id and not _edit_future.done():
+                _edit_future.set_result(event.message)
+{%- endif %}
+
+        # Отправляем callback (fire-and-forget)
+        if _click_btn and hasattr(_click_btn, 'data') and _click_btn.data:
+            async def _fire_click():
+                try:
+                    await userbot_client(GetBotCallbackAnswerRequest(
+                        peer=_target,
+                        msg_id=_msg.id,
+                        data=_click_btn.data
+                    ))
+                except Exception as _click_err:
+                    if "TimeoutError" not in type(_click_err).__name__:
+                        logging.warning(f"⚠️ [{{ nodeId }}] callback answer error (ignored): {_click_err}")
+
+            asyncio.create_task(_fire_click())
+            logging.info(f"✅ Userbot нажал кнопку в {_entity} msg={_msg_id} (узел {{ nodeId }}) [fire-and-forget]")
+        elif _click_btn:
+            # Кнопка без data (например URL) — используем обычный click
+            try:
+                await _msg.click(text=_click_val)
+            except Exception:
+                pass
+            logging.info(f"✅ Userbot нажал кнопку (non-callback) в {_entity} msg={_msg_id} (узел {{ nodeId }})")
+        else:
+            logging.warning(f"⚠️ Узел {{ nodeId }}: кнопка не найдена (mode={{ clickMode }}, value={_click_val!r})")
+
+{%- if responseStrategy == 'new_message' %}
+        # Ждём НОВОЕ сообщение от бота (не edit)
+        try:
+            _updated = await asyncio.wait_for(_new_msg_future, timeout=8)
+            logging.info(f"📖 [{{ nodeId }}] Получено новое сообщение id={_updated.id}")
+        except asyncio.TimeoutError:
+            logging.info(f"📖 [{{ nodeId }}] Таймаут ожидания нового сообщения, читаем историю")
+            # Fallback: читаем последние сообщения и ищем новое (id > _msg_id)
+            await asyncio.sleep(1)
+            _fresh_msgs = await userbot_client.get_messages(_target, limit=5)
+            _fresh_list = _fresh_msgs if isinstance(_fresh_msgs, list) else [_fresh_msgs]
+            _my_id_cb = (await userbot_client.get_me()).id
+            _bot_new = [m for m in _fresh_list if m and hasattr(m, 'sender_id') and m.sender_id != _my_id_cb and m.id > _msg_id]
+            _updated = _bot_new[0] if _bot_new else None
+        finally:
+            userbot_client.remove_event_handler(_on_new_msg_{{ nodeId | replace('-', '_') }})
+{%- else %}
+        # Ждём обновления сообщения через event (обходит кэш Telethon)
+        try:
+            _updated = await asyncio.wait_for(_edit_future, timeout=5)
+            logging.info(f"📖 [{{ nodeId }}] Получено событие редактирования msg={_msg_id}")
+        except asyncio.TimeoutError:
+            logging.info(f"📖 [{{ nodeId }}] Таймаут ожидания редактирования msg={_msg_id}, читаем историю")
+            # Fallback: читаем последние сообщения
+            _fresh_msgs = await userbot_client.get_messages(_target, limit=5)
+            _fresh_list = _fresh_msgs if isinstance(_fresh_msgs, list) else [_fresh_msgs]
+            _my_id_cb = (await userbot_client.get_me()).id
+            _bot_fallback = [m for m in _fresh_list if m and hasattr(m, 'sender_id') and m.sender_id != _my_id_cb]
+            _updated = _bot_fallback[0] if _bot_fallback else None
+        finally:
+            userbot_client.remove_event_handler(_on_edit_{{ nodeId | replace('-', '_') }})
+{%- endif %}
+
+        logging.info(f"📖 [{{ nodeId }}] Результат: text={((_updated.text or '') if _updated else 'None')[:80]!r}")
+
+{%- if saveResultTo %}
+        # Сохраняем текст обновлённого сообщения
+        _new_text = _updated.text if _updated else ''
+        user_data[user_id]["{{ saveResultTo }}"] = _new_text or ''
+        await set_user_var(user_id, "{{ saveResultTo }}", _new_text or '')
+        logging.info(f"💾 [{{ nodeId }}] saveResultTo: {{ saveResultTo }} = {(_new_text or '')[:80]!r}")
+{%- endif %}
+
+{%- if saveButtonsTo %}
+        # Сохраняем кнопки как JSON с типами
+        _btns_list = []
+        if _updated and _updated.reply_markup:
+            for _row in _updated.reply_markup.rows:
+                for _btn in _row.buttons:
+                    _btn_entry = {"text": _btn.text}
+                    _btn_type = type(_btn).__name__
+                    if hasattr(_btn, 'data') and _btn.data:
+                        _btn_entry["data"] = _btn.data.decode('utf-8', errors='replace')
+                        _btn_entry["type"] = "callback"
+                    elif hasattr(_btn, 'url') and _btn.url:
+                        _btn_entry["url"] = _btn.url
+                        _btn_entry["type"] = "url"
+                    elif _btn_type == 'KeyboardButtonSwitchInline':
+                        _btn_entry["query"] = getattr(_btn, 'query', '')
+                        _btn_entry["type"] = "switch_inline"
+                    elif _btn_type == 'KeyboardButtonWebView':
+                        _btn_entry["url"] = getattr(_btn, 'url', '')
+                        _btn_entry["type"] = "web_app"
+                    elif _btn_type == 'KeyboardButtonRequestPhone':
+                        _btn_entry["type"] = "request_phone"
+                    elif _btn_type == 'KeyboardButtonRequestGeoLocation':
+                        _btn_entry["type"] = "request_location"
+                    elif _btn_type == 'KeyboardButtonBuy':
+                        _btn_entry["type"] = "buy"
+                    elif _btn_type == 'KeyboardButtonGame':
+                        _btn_entry["type"] = "game"
+                    else:
+                        _btn_entry["type"] = "text"
+                    _btns_list.append(_btn_entry)
+        import json as _json
+        _btns_json = _json.dumps(_btns_list, ensure_ascii=False)
+        user_data[user_id]["{{ saveButtonsTo }}"] = _btns_json
+        await set_user_var(user_id, "{{ saveButtonsTo }}", _btns_json)
+{%- endif %}
+
+{%- if saveHasMediaTo %}
+        # Сохраняем флаг наличия медиа
+        _has_media = "true" if (_updated and _updated.media) else "false"
+        user_data[user_id]["{{ saveHasMediaTo }}"] = _has_media
+        await set_user_var(user_id, "{{ saveHasMediaTo }}", _has_media)
+{%- endif %}
+
+{%- if saveMediaTo %}
+        # Сохраняем медиа-объект (для пересылки через userbot)
+        if _updated and _updated.media:
+            user_data[user_id]["{{ saveMediaTo }}"] = _updated.media
+{%- endif %}
+
+    except Exception as _ub_err:
+        logging.error(f"❌ Ошибка нажатия кнопки через userbot (узел {{ nodeId }}): {_ub_err}")
+        if "FloodWaitError" in type(_ub_err).__name__ or "flood" in str(_ub_err).lower():
+            _wait = getattr(_ub_err, 'seconds', 30)
+            logging.warning(f"⏳ FloodWait: ждём {_wait} секунд")
+            await asyncio.sleep(_wait)
+
+{%- if autoTransitionTo %}
+    # Автопереход к узлу {{ autoTransitionTo }}
+    logging.info(f"⚡ Автопереход: {{ nodeId }} → {{ autoTransitionTo }}")
+    class FakeCallbackQuery:
+        def __init__(self, from_user, message, target_node_id):
+            self.from_user = from_user
+            self.message = message
+            self.data = target_node_id
+            self._is_fake = True
+        async def answer(self, *args, **kwargs):
+            pass
+
+    _fake_cb = FakeCallbackQuery(callback_query.from_user, callback_query.message, "{{ autoTransitionTo }}")
+    try:
+        await handle_callback_{{ autoTransitionTo|replace('-', '_') }}(_fake_cb, state=state)
+    except Exception as _at_err:
+        logging.error(f"❌ Ошибка автоперехода {{ nodeId }} → {{ autoTransitionTo }}: {_at_err}")
+{%- endif %}

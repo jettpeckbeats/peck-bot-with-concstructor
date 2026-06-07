@@ -1,0 +1,34 @@
+# 📚 Документация Telegram Bot Builder
+
+Визуальный конструктор Telegram-ботов без программирования.
+
+## 🚀 Деплой и развертывание
+- [Быстрый деплой на Railway](deployment/RAILWAY_QUICK_DEPLOY.md)
+- [Устранение проблем Railway](deployment/RAILWAY_TROUBLESHOOTING.md)
+- [Деплой на Vercel](deployment/VERCEL_DEPLOY.md)
+
+## 🛠️ Разработка
+- [Руководство по установке](development/INSTALLATION.md)
+- [Installation Guide (EN)](development/INSTALLATION.en.md)
+- [Устранение неполадок](development/TROUBLESHOOTING_RU.md)
+- [Как внести вклад](development/CONTRIBUTING.md)
+- [Как обновить проект](development/HOW_TO_UPDATE.md)
+- [Работа с документацией (WikiNest)](development/WIKI_DOCS_GUIDE.md)
+
+## 🧩 Разработка нод
+- [Добавление нового триггера](development/adding-new-trigger.md)
+- [Типы узлов (блоков)](features/NODE_TYPES.md)
+- [Триггеры и действия](features/POSSIBLE_TRIGGERS_AND_ACTIONS.md)
+- [Роадмап по кнопкам](features/buttons-roadmap.md)
+
+## 📋 Стандарты
+- [JSDoc Standards](JSDOC_STANDARDS.md)
+
+## 🤖 ИИ и автоматизация
+- [Промт для генерации ботов](bot-json-prompt.md)
+
+## 🔮 Планы развития
+Все планируемые фичи находятся в папке [futures/](futures/)
+
+## 📝 Релизы
+История версий находится в папке [releases/](releases/)
